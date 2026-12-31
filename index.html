@@ -24,11 +24,19 @@ form{display:grid;gap:14px;margin-top:20px}
 label{display:block;font-weight:500}
 form input,form select{display:block;width:100%;margin-top:4px;min-height:54px;border:2px solid #1f1640;border-radius:12px;background:#fff;color:#1f1640;padding:0 14px}
 #monto{font-size:30px;font-weight:600;min-height:68px}
+#entre{border:0;margin:0;padding:0}#entre legend{font-weight:500;padding:0;margin-bottom:6px}
+#gente{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#gente label{position:relative;font-size:15px}
+#gente input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
+#gente span{display:grid;place-items:center;min-height:44px;border:2px solid #1f1640;border-radius:10px}
+#gente input:checked+span{background:#1f1640;color:#fff}
+#gente input:focus-visible+span{outline:3px solid #e8336d;outline-offset:2px}
+#todos{background:none;border:0;padding:0;text-decoration:underline;font-weight:500}
 #ok{min-height:56px;border:0;border-radius:12px;background:#1f1640;color:#fff;font-weight:600;font-size:18px;padding:0 24px}
 #ok:disabled{opacity:.55}
 #env{min-height:56px;width:100%;margin-top:10px;border:0;border-radius:12px;background:#d1184f;color:#fff;font-weight:600;font-size:18px}
 #msg{min-height:24px;margin:10px 0 0;font-weight:500}
-@media(min-width:680px){form{grid-template-columns:1fr 1fr 1.3fr auto;align-items:end}form input,form select,#monto,#ok{min-height:62px}}
+@media(min-width:680px){form{grid-template-columns:1fr 1fr 1.3fr;align-items:end}#entre{grid-column:1/-1}#gente{grid-template-columns:repeat(8,minmax(0,1fr))}#ok{grid-column:1/-1}form input,form select,#monto,#ok{min-height:62px}}
 </style>
 <section id="top"><div class="w">
 <h1>Cuentas de los ocho</h1>
@@ -36,6 +44,7 @@ form input,form select{display:block;width:100%;margin-top:4px;min-height:54px;b
 <label>Monto<input id="monto" inputmode="numeric" placeholder="$ 0" required></label>
 <label>Nombre de quien pagó<select id="nombre" required><option value="">Elige</option></select></label>
 <label>Motivo<input id="motivo" maxlength="80" placeholder="Mercado, taxi, cena" required></label>
+<fieldset id="entre"><legend>¿Entre quiénes se divide?</legend><div id="gente"></div><button id="todos" type="button">Quitar a todos</button></fieldset>
 <button id="ok" disabled>Registrar</button>
 </form>
 <p id="msg" role="status">Cargando las cuentas</p>
@@ -73,14 +82,17 @@ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=nu
 const say=t=>$('msg').textContent=t;
 let L=[],store=null,listo=false;
 
+// "entre" es una máscara: el bit i indica si participa G[i]. Sin ella, participan todos.
+const TODOS=255,partes=r=>{const m=Number.isInteger(r.entre)&&r.entre>0&&r.entre<=TODOS?r.entre:TODOS;return G.filter((n,i)=>m>>i&1)};
+const entre=r=>{const p=partes(r);return p.length===8?'todos':p.length>4?'todos menos '+G.filter(n=>!p.includes(n)).join(', '):p.join(', ')};
 // Pesos enteros: el residuo de cada división rota entre personas, así la suma siempre da cero.
 function calcular(l){
   const s=Object.fromEntries(G.map(n=>[n,0]));let total=0;
   for(const r of l){
     if(r.tipo==='pago'){s[r.nombre]+=r.monto;s[r.para]-=r.monto;continue}
     total+=r.monto;s[r.nombre]+=r.monto;
-    const b=Math.floor(r.monto/8),m=r.monto%8,k=r.ts%8;
-    G.forEach((n,i)=>s[n]-=b+((i-k+8)%8<m?1:0));
+    const q=partes(r),z=q.length,b=Math.floor(r.monto/z),m=r.monto%z,k=r.ts%z;
+    q.forEach((n,i)=>s[n]-=b+((i-k+z)%z<m?1:0));
   }
   const d=[],a=[];
   for(const n of G){if(s[n]<0)d.push([n,-s[n]]);if(s[n]>0)a.push([n,s[n]])}
@@ -103,7 +115,7 @@ function doble(txt,seguro,fn){
 }
 function pintar(){
   const{s,total,p}=calcular(L),mx=Math.max(1,...G.map(n=>Math.abs(s[n])));
-  $('total').textContent=total?pesos(total)+' gastados, '+pesos(total/8)+' por persona':'Todavía no hay gastos.';
+  $('total').textContent=total?pesos(total)+' gastados en total':'Todavía no hay gastos.';
   $('sal').replaceChildren(...G.map(n=>{
     const v=s[n],c=v>0?'pos':v<0?'neg':'',li=el('li');
     li.append(el('b','',n),el('span',c,v>0?'le deben '+pesos(v):v<0?'debe '+pesos(-v):'en paz'));
@@ -114,31 +126,41 @@ function pintar(){
     li.append(d,doble('Ya pagó','¿Confirmar?',()=>guardar({tipo:'pago',nombre:x.de,para:x.para,monto:x.v,motivo:'Pago de deuda'})));return li}):[el('li','vacio',total?'Nadie debe nada.':'Registra el primer gasto y aquí sale quién le debe a quién.')]));
   $('his').replaceChildren(...(L.length?L.map(r=>{
     const li=el('li'),d=el('span','',r.tipo==='pago'?r.nombre+' le pagó a '+r.para:String(r.motivo||'Sin motivo'));
-    d.append(el('small','',(r.tipo==='pago'?'':'Pagó '+r.nombre+', ')+cuando(r.ts)));
+    d.append(el('small','',(r.tipo==='pago'?'':'Pagó '+r.nombre+'. Entre '+entre(r)+'. ')+cuando(r.ts)));
     li.append(d,el('b','',pesos(r.monto)),doble('Borrar','¿Seguro?',()=>store.del(r.id)));return li}):[el('li','vacio','Cada gasto queda aquí con su fecha y hora.')]));
   $('copia').hidden=!L.length;
 }
 const guardar=r=>store.add({...r,id:'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),ts:Date.now()});
-function llego(l){L=limpiar(l);if(!listo){listo=true;$('ok').disabled=false;say('Se divide entre los ocho por partes iguales.')}pintar()}
+function llego(l){L=limpiar(l);if(!listo){listo=true;$('ok').disabled=false;cuota()}pintar()}
 
+$('gente').append(...G.map((n,i)=>{const l=el('label'),c=el('input');c.type='checkbox';c.id='p'+i;c.checked=true;l.append(c,el('span','',n));return l}));
+const cajas=[...$('gente').querySelectorAll('input')],mascara=()=>cajas.reduce((m,c,i)=>m|(c.checked?1<<i:0),0);
+function cuota(){
+  const k=cajas.filter(c=>c.checked).length,m=+$('monto').value.replace(/\D/g,'');
+  $('todos').textContent=k===8?'Quitar a todos':'Marcar a todos';
+  if(listo)say(!k?'Marca al menos a una persona.':m?'A cada uno le tocan '+pesos(m/k)+'.':k===8?'Se divide entre los ocho.':'Se divide entre '+k+'.');
+}
+const marcar=v=>{cajas.forEach(c=>c.checked=v);cuota()};
+$('gente').onchange=cuota;$('todos').onclick=()=>marcar(!cajas.every(c=>c.checked));
 $('nombre').append(...G.map(n=>new Option(n,n)));
 try{const n=localStorage.getItem('quien');if(G.includes(n))$('nombre').value=n}catch(e){}
-$('monto').oninput=e=>{const n=e.target.value.replace(/\D/g,'').replace(/^0+/,'').slice(0,11);e.target.value=n?pesos(+n):''};
+$('monto').oninput=e=>{const n=e.target.value.replace(/\D/g,'').replace(/^0+/,'').slice(0,11);e.target.value=n?pesos(+n):'';cuota()};
 $('f').onsubmit=async e=>{
   e.preventDefault();
   const monto=+$('monto').value.replace(/\D/g,''),nombre=$('nombre').value,motivo=$('motivo').value.trim();
   if(!monto||!nombre||!motivo)return say('Faltan datos: monto, nombre y motivo.');
+  if(!mascara())return say('Marca al menos a una persona.');
   $('ok').disabled=true;say('Guardando');
   try{
-    await guardar({tipo:'gasto',monto,nombre,motivo});
+    await guardar({tipo:'gasto',monto,nombre,motivo,entre:mascara()});
     try{localStorage.setItem('quien',nombre)}catch(x){}
-    $('monto').value=$('motivo').value='';say('Listo. Ahora mándalo al grupo para que todos lo vean.');
+    $('monto').value=$('motivo').value='';marcar(true);say('Listo. Ahora mándalo al grupo para que todos lo vean.');
   }catch(x){say('No se guardó. Revisa la conexión o si tienes permiso para editar.')}
   $('ok').disabled=false;
 };
 $('copia').onclick=async()=>{
   const{s,total,p}=calcular(L);
-  const t=['*Cuentas de los ocho*','Total: '+pesos(total)+' ('+pesos(total/8)+' por persona)','',...(p.length?p.map(x=>x.de+' le paga a '+x.para+': '+pesos(x.v)):['Nadie debe nada.'])].join('\n');
+  const t=['*Cuentas de los ocho*','Total: '+pesos(total),'',...(p.length?p.map(x=>x.de+' le paga a '+x.para+': '+pesos(x.v)):['Nadie debe nada.'])].join('\n');
   try{await navigator.clipboard.writeText(t);$('copia').textContent='Copiado'}catch(e){$('copia').textContent='No se pudo copiar'}
   setTimeout(()=>$('copia').textContent='Copiar resumen para WhatsApp',2500);
 };
@@ -150,14 +172,15 @@ pintar();
   const b64=u=>btoa(Array.from(u,c=>String.fromCharCode(c)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   const un64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
   const pasar=async(u,T)=>new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new T('deflate-raw'))).arrayBuffer());
-  const datos=()=>[Object.entries(R).map(([i,r])=>[i,r.tipo==='pago'?1:0,G.indexOf(r.nombre),r.monto,r.ts,r.tipo==='pago'?G.indexOf(r.para):r.motivo]),D];
+  const datos=()=>[Object.entries(R).map(([i,r])=>[i,r.tipo==='pago'?1:0,G.indexOf(r.nombre),r.monto,r.ts,r.tipo==='pago'?G.indexOf(r.para):r.motivo,...(r.entre>0&&r.entre<TODOS?[r.entre]:[])]),D];
   const unir=x=>{
     if(!Array.isArray(x)||!Array.isArray(x[0])||!Array.isArray(x[1]))return;
     D=[...new Set([...D,...x[1].map(String)])];
     for(const a of x[0]){
-      if(!Array.isArray(a))continue;const[i,t,n,m,ts,z]=a;
-      if(!/^[a-z0-9]{4,20}$/.test(i)||R[i])continue;
-      const r={tipo:t?'pago':'gasto',nombre:G[n],monto:m,ts,para:t?G[z]:'',motivo:t?'':String(z).slice(0,80)};
+      if(!Array.isArray(a))continue;const[i,t,n,m,ts,z,q]=a,parcial=!t&&Number.isInteger(q)&&q>0&&q<TODOS;
+      if(R[i]){if(parcial&&!(R[i].entre<TODOS))R[i]={...R[i],entre:q};continue}
+      if(!/^[a-z0-9]{4,20}$/.test(i))continue;
+      const r={tipo:t?'pago':'gasto',nombre:G[n],monto:m,ts,para:t?G[z]:'',motivo:t?'':String(z).slice(0,80),...(t?{}:{entre:parcial?q:TODOS})};
       if(limpiar([r]).length)R[i]=r;
     }
     for(const i of D)delete R[i];
