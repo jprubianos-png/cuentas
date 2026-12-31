@@ -172,7 +172,8 @@ pintar();
 // La clave viene en el enlace del grupo (#g.CLAVE) y nunca se envía a los servidores.
 {
   const RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net'];
-  const K='cuentas8',KG='cuentas8-grupo',KIND=30078;
+  const PRUEBA=location.search==='?prueba'; // como un celular nuevo: no usa lo guardado aquí
+  const K=PRUEBA?'cuentas8-prueba':'cuentas8',KG=K+'-grupo',KIND=30078;
   let R={},D=new Set(),clave='',sk,pk,aes,secp;
   const E={},redes=[];            // E: último evento firmado por gasto
   const hex=u=>Array.from(u,b=>b.toString(16).padStart(2,'0')).join('');
@@ -225,7 +226,7 @@ pintar();
   }
   const luz=()=>{
     const n=redes.filter(r=>r.lista).length;
-    $('red').textContent=!clave?'':n?'Sincronizado con el grupo':navigator.onLine===false?'Sin internet. Lo que anotes se sube cuando vuelva.':'Conectando con el grupo';
+    $('red').textContent=!clave?'':n?'Sincronizado con el grupo'+(PRUEBA?' '+redes.map(r=>r.u.slice(6)+(r.lista?' '+r.tiene.size:' no')).join(', '):''):navigator.onLine===false?'Sin internet. Lo que anotes se sube cuando vuelva.':'Conectando con el grupo';
     $('red').dataset.ok=n?1:'';
   };
   class Red{
@@ -248,7 +249,7 @@ pintar();
     async mandar(i){
       if(!this.lista)throw 0;const e=await vigente(i),w=this.w;
       await new Promise((ok,no)=>{this.esp.set(e.id,b=>b?ok():no());setTimeout(no,8000);w.send(JSON.stringify(['EVENT',e]))});
-      this.tiene.set(i,D.has(i));
+      this.tiene.set(i,D.has(i));luz();
     }
     // Sube lo que este servidor todavía no tiene (gastos anotados sin señal, borrados, etc.)
     async ponerAlDia(){
@@ -270,6 +271,7 @@ pintar();
     location.href='https://wa.me/?text='+encodeURIComponent(t+'\n'+enlace());
   };
   async function iniciar(){
+    if(PRUEBA)try{localStorage.removeItem(K)}catch(e){}
     previo();
     const h=location.hash.slice(1),m=h.match(/^g\.([\w-]{22})$/);
     if(m)clave=m[1];else try{clave=localStorage.getItem(KG)||''}catch(e){}
