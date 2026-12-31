@@ -34,7 +34,8 @@ form input,form select{display:block;width:100%;margin-top:4px;min-height:54px;b
 #todos{background:none;border:0;padding:0;text-decoration:underline;font-weight:500}
 #ok{min-height:56px;border:0;border-radius:12px;background:#1f1640;color:#fff;font-weight:600;font-size:18px;padding:0 24px}
 #ok:disabled{opacity:.55}
-#env{min-height:56px;width:100%;margin-top:10px;border:0;border-radius:12px;background:#d1184f;color:#fff;font-weight:600;font-size:18px}
+#env{min-height:48px;width:100%;margin-top:10px;border:2px solid #1f1640;border-radius:12px;background:none;font-weight:500}
+#red{margin:4px 0 0;font-size:15px}#red[data-ok="1"]::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#1f1640;margin-right:8px}
 #msg{min-height:24px;margin:10px 0 0;font-weight:500}
 @media(min-width:680px){form{grid-template-columns:1fr 1fr 1.3fr;align-items:end}#entre{grid-column:1/-1}#gente{grid-template-columns:repeat(8,minmax(0,1fr))}#ok{grid-column:1/-1}form input,form select,#monto,#ok{min-height:62px}}
 </style>
@@ -48,7 +49,8 @@ form input,form select{display:block;width:100%;margin-top:4px;min-height:54px;b
 <button id="ok" disabled>Registrar</button>
 </form>
 <p id="msg" role="status">Cargando las cuentas</p>
-<button id="env" type="button" hidden>Mandar al grupo</button>
+<p id="red" role="status"></p>
+<button id="env" type="button" hidden>Compartir enlace del grupo</button>
 </div></section>
 <style>
 #cols{display:grid;gap:36px}
@@ -154,7 +156,7 @@ $('f').onsubmit=async e=>{
   try{
     await guardar({tipo:'gasto',monto,nombre,motivo,entre:mascara()});
     try{localStorage.setItem('quien',nombre)}catch(x){}
-    $('monto').value=$('motivo').value='';marcar(true);say('Listo. Ahora mándalo al grupo para que todos lo vean.');
+    $('monto').value=$('motivo').value='';marcar(true);say(store.nota);
   }catch(x){say('No se guardó. Revisa la conexión o si tienes permiso para editar.')}
   $('ok').disabled=false;
 };
@@ -166,53 +168,129 @@ $('copia').onclick=async()=>{
 };
 pintar();
 
-// Sin servidor: las cuentas viajan comprimidas en el enlace y se fusionan con las de este celular
+// Sincronización: cada gasto se cifra en el celular y se guarda en varios servidores públicos (relays Nostr).
+// La clave viene en el enlace del grupo (#g.CLAVE) y nunca se envía a los servidores.
 {
-  const K='cuentas8';let R={},D=[],url='';
-  const b64=u=>btoa(Array.from(u,c=>String.fromCharCode(c)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const RELAYS=['wss://relay.damus.io','wss://nos.lol','wss://relay.primal.net'];
+  const K='cuentas8',KG='cuentas8-grupo',KIND=30078;
+  let R={},D=new Set(),clave='',sk,pk,aes,secp;
+  const E={},redes=[];            // E: último evento firmado por gasto
+  const hex=u=>Array.from(u,b=>b.toString(16).padStart(2,'0')).join('');
+  const deHex=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16));
+  const b64=u=>btoa(Array.from(u,c=>String.fromCharCode(c)).join(''));
   const un64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-  const pasar=async(u,T)=>new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new T('deflate-raw'))).arrayBuffer());
-  const datos=()=>[Object.entries(R).map(([i,r])=>[i,r.tipo==='pago'?1:0,G.indexOf(r.nombre),r.monto,r.ts,r.tipo==='pago'?G.indexOf(r.para):r.motivo,...(r.entre>0&&r.entre<TODOS?[r.entre]:[])]),D];
-  const unir=x=>{
+  const utf=s=>new TextEncoder().encode(s);
+  const sha=async u=>new Uint8Array(await crypto.subtle.digest('SHA-256',u));
+  const esId=i=>/^[a-z0-9]{4,20}$/.test(i);
+  const fila=(i,r)=>[i,r.tipo==='pago'?1:0,G.indexOf(r.nombre),r.monto,r.ts,r.tipo==='pago'?G.indexOf(r.para):r.motivo,...(r.entre>0&&r.entre<TODOS?[r.entre]:[])];
+
+  function unirFila(a){
+    if(!Array.isArray(a))return;const[i,t,n,m,ts,z,q]=a,parcial=!t&&Number.isInteger(q)&&q>0&&q<TODOS;
+    if(!esId(i)||D.has(i))return;
+    if(R[i]){if(parcial&&!(R[i].entre<TODOS))R[i]={...R[i],entre:q};return}
+    const r={tipo:t?'pago':'gasto',nombre:G[n],monto:m,ts,para:t?G[z]:'',motivo:t?'':String(z).slice(0,80),...(t?{}:{entre:parcial?q:TODOS})};
+    if(limpiar([r]).length)R[i]=r;
+  }
+  function unir(x){
     if(!Array.isArray(x)||!Array.isArray(x[0])||!Array.isArray(x[1]))return;
-    D=[...new Set([...D,...x[1].map(String)])];
-    for(const a of x[0]){
-      if(!Array.isArray(a))continue;const[i,t,n,m,ts,z,q]=a,parcial=!t&&Number.isInteger(q)&&q>0&&q<TODOS;
-      if(R[i]){if(parcial&&!(R[i].entre<TODOS))R[i]={...R[i],entre:q};continue}
-      if(!/^[a-z0-9]{4,20}$/.test(i))continue;
-      const r={tipo:t?'pago':'gasto',nombre:G[n],monto:m,ts,para:t?G[z]:'',motivo:t?'':String(z).slice(0,80),...(t?{}:{entre:parcial?q:TODOS})};
-      if(limpiar([r]).length)R[i]=r;
-    }
-    for(const i of D)delete R[i];
-  };
-  const leer=async()=>{
-    const s=location.hash.slice(1);if(!s)return;
-    try{unir(JSON.parse(new TextDecoder().decode(await pasar(un64(s),DecompressionStream))))}
-    catch(e){return 'El enlace llegó incompleto. Pide que lo manden otra vez.'}
-  };
-  const salvar=async()=>{
-    const j=JSON.stringify(datos());
-    try{localStorage.setItem(K,j)}catch(e){}
-    if(L.length||D.length||Object.keys(R).length){
-      const c=b64(await pasar(new TextEncoder().encode(j),CompressionStream));
-      history.replaceState(null,'','#'+c);url=location.href;
-    }
-    $('env').hidden=!Object.keys(R).length;
-    llego(Object.entries(R).map(([id,r])=>({...r,id})));
-  };
+    for(const i of x[1])if(esId(i)){D.add(i);delete R[i]}
+    x[0].forEach(unirFila);
+  }
   const previo=()=>{try{unir(JSON.parse(localStorage.getItem(K)||'null'))}catch(e){}};
+  const salvar=()=>{try{localStorage.setItem(K,JSON.stringify([Object.entries(R).map(([i,r])=>fila(i,r)),[...D]]))}catch(e){}};
+  const mostrar=()=>llego(Object.entries(R).map(([id,r])=>({...r,id})));
+  let pend;const refrescar=()=>{clearTimeout(pend);pend=setTimeout(()=>{salvar();mostrar()},60)};
+
+  async function firmar(i){
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},aes,utf(JSON.stringify(D.has(i)?{x:i}:{r:fila(i,R[i])}))));
+    const e={pubkey:pk,created_at:Math.max(Math.floor(Date.now()/1000),(E[i]?.created_at||0)+1),kind:KIND,tags:[['d',i]],content:b64(iv)+'.'+b64(c)};
+    const h=await sha(utf(JSON.stringify([0,e.pubkey,e.created_at,e.kind,e.tags,e.content])));
+    e.id=hex(h);e.sig=hex(await secp.schnorr.signAsync(h,sk));
+    Object.defineProperty(e,'borrado',{value:D.has(i)});
+    return E[i]=e;
+  }
+  // Devuelve el evento vigente de un gasto; firma uno nuevo si no hay o si ya se borró
+  const vigente=i=>E[i]&&E[i].borrado===D.has(i)?E[i]:firmar(i);
+  async function recibir(e){
+    try{
+      const i=e.tags.find(t=>t[0]==='d')[1];if(e.pubkey!==pk||!esId(i))return;
+      const[a,b]=e.content.split('.');
+      const o=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(a)},aes,un64(b))));
+      if(o.x?o.x!==i:o.r[0]!==i)return;
+      if(!E[i]||e.created_at>E[i].created_at||(o.x&&!E[i].borrado)){Object.defineProperty(e,'borrado',{value:!!o.x});E[i]=e}
+      if(o.x){D.add(i);delete R[i]}else unirFila(o.r);
+      refrescar();return[i,!!o.x];
+    }catch(x){}
+  }
+  const luz=()=>{
+    const n=redes.filter(r=>r.lista).length;
+    $('red').textContent=!clave?'':n?'Sincronizado con el grupo':navigator.onLine===false?'Sin internet. Lo que anotes se sube cuando vuelva.':'Conectando con el grupo';
+    $('red').dataset.ok=n?1:'';
+  };
+  class Red{
+    constructor(u){this.u=u;this.n=0;this.esp=new Map();this.abrir()}
+    abrir(){
+      clearTimeout(this.t);this.lista=false;this.tiene=new Map();this.cola=[];
+      let w;try{w=this.w=new WebSocket(this.u)}catch(e){return this.luego()}
+      const lim=setTimeout(()=>w.close(),12000);
+      w.onopen=()=>w.send(JSON.stringify(['REQ','g',{kinds:[KIND],authors:[pk],limit:500}]));
+      w.onmessage=async m=>{
+        if(this.w!==w)return;let a;try{a=JSON.parse(m.data)}catch(e){return}
+        if(a[0]==='EVENT'){const p=recibir(a[2]).then(x=>{if(x)this.tiene.set(x[0],x[1]||this.tiene.get(x[0]))});this.cola.push(p)}
+        else if(a[0]==='EOSE'){clearTimeout(lim);await Promise.all(this.cola);this.cola=[];if(this.w!==w)return;this.lista=true;this.n=0;luz();this.ponerAlDia()}
+        else if(a[0]==='OK'){const f=this.esp.get(a[1]);this.esp.delete(a[1]);f?.(a[2]===true)}
+        else if(a[0]==='CLOSED')w.close();
+      };
+      w.onclose=()=>{clearTimeout(lim);if(this.w===w){this.lista=false;luz();this.luego()}};
+    }
+    luego(){clearTimeout(this.t);this.t=setTimeout(()=>this.abrir(),Math.min(30000,1500*2**this.n++))}
+    async mandar(i){
+      if(!this.lista)throw 0;const e=await vigente(i),w=this.w;
+      await new Promise((ok,no)=>{this.esp.set(e.id,b=>b?ok():no());setTimeout(no,8000);w.send(JSON.stringify(['EVENT',e]))});
+      this.tiene.set(i,D.has(i));
+    }
+    // Sube lo que este servidor todavía no tiene (gastos anotados sin señal, borrados, etc.)
+    async ponerAlDia(){
+      for(const i of [...Object.keys(R),...D]){if(!this.lista)return;if(this.tiene.get(i)!==D.has(i)&&!(D.has(i)&&!this.tiene.has(i)))try{await this.mandar(i)}catch(e){}}
+    }
+  }
+  const subir=async i=>{await firmar(i);return Promise.any(redes.map(r=>r.mandar(i))).then(()=>true,()=>false)};
   store={
-    add:async({id,...r})=>{previo();R[Math.random().toString(36).slice(2,8).padEnd(6,'0')]=r;await salvar()},
-    del:async i=>{previo();D.push(i);delete R[i];await salvar();say('Borrado. Mándalo al grupo para que se borre en todos.')}
+    add:async({id,...r})=>{
+      const i=Math.random().toString(36).slice(2,10).padEnd(8,'0');R[i]=r;salvar();mostrar();
+      store.nota=await subir(i)?'Listo, ya les aparece a todos.':'Guardado en este celular. Se sube solo cuando haya señal.';
+    },
+    del:async i=>{D.add(i);delete R[i];salvar();mostrar();say(await subir(i)?'Borrado para todos.':'Borrado en este celular. Se borra en los demás cuando haya señal.')}
   };
+  const enlace=()=>location.origin+location.pathname+'#g.'+clave;
   $('env').onclick=async()=>{
-    const u=L[0],t='Cuentas de los ocho.'+(u?' Lo último: '+(u.tipo==='pago'?u.nombre+' le pagó '+pesos(u.monto)+' a '+u.para:u.nombre+' pagó '+pesos(u.monto)+' por '+u.motivo)+'.':'')+' Abran este enlace para verlo y anotar:';
-    if(navigator.share)try{await navigator.share({text:t+'\n'+url});return}catch(e){if(e.name==='AbortError')return}
-    location.href='https://wa.me/?text='+encodeURIComponent(t+'\n'+url);
+    const t='Aquí llevamos las cuentas de los ocho:';
+    if(navigator.share)try{await navigator.share({text:t+'\n'+enlace()});return}catch(e){if(e.name==='AbortError')return}
+    location.href='https://wa.me/?text='+encodeURIComponent(t+'\n'+enlace());
   };
-  const abrir=async()=>{previo();const mal=await leer();await salvar();if(mal)say(mal)};
-  addEventListener('hashchange',abrir);
-  abrir().catch(()=>say('Este navegador es muy viejo. Abre el enlace en Chrome o Safari actualizado.'));
+  async function iniciar(){
+    previo();
+    const h=location.hash.slice(1),m=h.match(/^g\.([\w-]{22})$/);
+    if(m)clave=m[1];else try{clave=localStorage.getItem(KG)||''}catch(e){}
+    if(h&&!m)try{ // enlaces anteriores que traían los gastos adentro
+      const d=await new Response(new Blob([un64(h)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();unir(JSON.parse(d));
+    }catch(e){}
+    salvar();mostrar();
+    if(!/^[\w-]{22}$/.test(clave)){$('ok').disabled=true;return say('Este es el enlace viejo. Abre el enlace nuevo que está en el chat del grupo.')}
+    try{localStorage.setItem(KG,clave)}catch(e){}
+    history.replaceState(null,'','#g.'+clave);$('env').hidden=false;
+    secp=await import('./secp256k1.js');
+    sk=await sha(utf('cuentas-firma:'+clave));pk=hex(secp.schnorr.getPublicKey(sk));
+    aes=await crypto.subtle.importKey('raw',await sha(utf('cuentas-cifra:'+clave)),'AES-GCM',false,['encrypt','decrypt']);
+    luz();redes.push(...RELAYS.map(u=>new Red(u)));
+    let ido=0;const volver=()=>{luz();for(const r of redes){r.n=0;r.abrir()}};
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)ido=Date.now();else if(Date.now()-ido>15000||!redes.some(r=>r.lista))volver()});
+    addEventListener('online',volver);addEventListener('offline',luz);
+    setInterval(()=>{for(const r of redes)if(r.lista)r.ponerAlDia()},60000);
+  }
+  addEventListener('hashchange',()=>{if(location.hash!=='#g.'+clave)location.reload()});
+  iniciar().catch(()=>say('Este navegador es muy viejo. Abre el enlace en Chrome o Safari actualizado.'));
 }
 }
 </script>
