@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Cuentas de los ocho</title>
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1430);--ink:light-dark(#1f1640,#f3efff);--soft:light-dark(#625a80,#b9b0d6);--line:light-dark(#e4e0ee,#3a3158);--neg:light-dark(#d1184f,#ff7d9f);--pos:light-dark(#4a2bd0,#ab9bff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+.w{max-width:1040px;margin:auto;padding:28px 20px}
+h1,h2{line-height:1.05;font-weight:600;margin:0}h1{font-size:clamp(32px,7vw,46px)}h2{font-size:24px;margin-bottom:14px}
+button,input,select{font:inherit;color:inherit;min-height:44px}button{cursor:pointer}
+:focus-visible{outline:3px solid #e8336d;outline-offset:2px}
+ul{list-style:none;margin:0;padding:0}
+.q{background:none;border:1.5px solid var(--line);border-radius:10px;padding:0 14px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#top{background:#ffd02e;color:#1f1640;color-scheme:light}
+form{display:grid;gap:14px;margin-top:20px}
+label{display:block;font-weight:500}
+form input,form select{display:block;width:100%;margin-top:4px;min-height:54px;border:2px solid #1f1640;border-radius:12px;background:#fff;color:#1f1640;padding:0 14px}
+#monto{font-size:30px;font-weight:600;min-height:68px}
+#ok{min-height:56px;border:0;border-radius:12px;background:#1f1640;color:#fff;font-weight:600;font-size:18px;padding:0 24px}
+#ok:disabled{opacity:.55}
+#env{min-height:56px;width:100%;margin-top:10px;border:0;border-radius:12px;background:#d1184f;color:#fff;font-weight:600;font-size:18px}
+#msg{min-height:24px;margin:10px 0 0;font-weight:500}
+@media(min-width:680px){form{grid-template-columns:1fr 1fr 1.3fr auto;align-items:end}form input,form select,#monto,#ok{min-height:62px}}
+</style>
+<section id="top"><div class="w">
+<h1>Cuentas de los ocho</h1>
+<form id="f" autocomplete="off">
+<label>Monto<input id="monto" inputmode="numeric" placeholder="$ 0" required></label>
+<label>Nombre de quien pagó<select id="nombre" required><option value="">Elige</option></select></label>
+<label>Motivo<input id="motivo" maxlength="80" placeholder="Mercado, taxi, cena" required></label>
+<button id="ok" disabled>Registrar</button>
+</form>
+<p id="msg" role="status">Cargando las cuentas</p>
+<button id="env" type="button" hidden>Mandar al grupo</button>
+</div></section>
+<style>
+#cols{display:grid;gap:36px}
+@media(min-width:680px){#cols{grid-template-columns:1fr 1fr;gap:56px}}
+#total{color:var(--soft);margin:-6px 0 14px}
+#sal li{display:grid;grid-template-columns:1fr auto;gap:0 12px;padding:9px 0;border-bottom:1px solid var(--line)}
+#sal b{font-weight:500}.pos{color:var(--pos)}.neg{color:var(--neg)}
+.bar{grid-column:1/-1;height:6px;margin-top:5px;position:relative}
+.bar i{position:absolute;top:0;height:6px;border-radius:3px;background:currentColor}
+#pag li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+#pag strong{display:block;font-size:22px;font-weight:600;line-height:1.2}
+#pag button,#his button{flex:none}
+#copia{margin-top:16px}
+#his li{display:grid;grid-template-columns:1fr auto auto;gap:2px 14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+#his small{display:block;color:var(--soft);font-size:14px}#his b{font-weight:600;white-space:nowrap}
+#his span{overflow-wrap:anywhere}
+.vacio{color:var(--soft)}
+</style>
+<div class="w"><div id="cols">
+<section><h2>Saldos</h2><p id="total"></p><ul id="sal"></ul></section>
+<section><h2>Quién le paga a quién</h2><ul id="pag"></ul><button class="q" id="copia" type="button">Copiar resumen para WhatsApp</button></section>
+</div></div>
+<div class="w"><section><h2>Historial</h2><ul id="his"></ul></section></div>
+<script>
+{
+const G=['Mafe','Natalia','Theo','Juanita','Juliana','JuanPa','MaCe','Ann'];
+const $=i=>document.getElementById(i);
+const pesos=n=>'$ '+Math.round(n).toString().replace(/\B(?=(\d{3})+$)/g,'.');
+const cuando=t=>new Date(t).toLocaleString('es-CO',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const say=t=>$('msg').textContent=t;
+let L=[],store=null,listo=false;
+
+// Pesos enteros: el residuo de cada división rota entre personas, así la suma siempre da cero.
+function calcular(l){
+  const s=Object.fromEntries(G.map(n=>[n,0]));let total=0;
+  for(const r of l){
+    if(r.tipo==='pago'){s[r.nombre]+=r.monto;s[r.para]-=r.monto;continue}
+    total+=r.monto;s[r.nombre]+=r.monto;
+    const b=Math.floor(r.monto/8),m=r.monto%8,k=r.ts%8;
+    G.forEach((n,i)=>s[n]-=b+((i-k+8)%8<m?1:0));
+  }
+  const d=[],a=[];
+  for(const n of G){if(s[n]<0)d.push([n,-s[n]]);if(s[n]>0)a.push([n,s[n]])}
+  d.sort((x,y)=>y[1]-x[1]);a.sort((x,y)=>y[1]-x[1]);
+  const p=[];let i=0,j=0;
+  while(i<d.length&&j<a.length){const v=Math.min(d[i][1],a[j][1]);p.push({de:d[i][0],para:a[j][0],v});if(!(d[i][1]-=v))i++;if(!(a[j][1]-=v))j++}
+  return{s,total,p};
+}
+function limpiar(l){return l.filter(r=>r&&G.includes(r.nombre)&&Number.isSafeInteger(r.monto)&&r.monto>0&&Number.isFinite(r.ts)&&(r.tipo!=='pago'||G.includes(r.para))).sort((a,b)=>b.ts-a.ts)}
+
+// Botón de dos toques para evitar errores
+function doble(txt,seguro,fn){
+  const b=el('button','q',txt);b.type='button';let t;
+  b.onclick=async()=>{
+    if(!b.dataset.s){b.dataset.s=1;b.textContent=seguro;t=setTimeout(()=>{delete b.dataset.s;b.textContent=txt},4000);return}
+    clearTimeout(t);b.disabled=true;
+    try{await fn()}catch(e){say('No se pudo guardar el cambio. Intenta otra vez.');b.disabled=false;delete b.dataset.s;b.textContent=txt}
+  };
+  return b;
+}
+function pintar(){
+  const{s,total,p}=calcular(L),mx=Math.max(1,...G.map(n=>Math.abs(s[n])));
+  $('total').textContent=total?pesos(total)+' gastados, '+pesos(total/8)+' por persona':'Todavía no hay gastos.';
+  $('sal').replaceChildren(...G.map(n=>{
+    const v=s[n],c=v>0?'pos':v<0?'neg':'',li=el('li');
+    li.append(el('b','',n),el('span',c,v>0?'le deben '+pesos(v):v<0?'debe '+pesos(-v):'en paz'));
+    const bar=el('div','bar '+c);if(v){const i=el('i');i.style.width=Math.max(1,Math.abs(v)/mx*50)+'%';i.style[v>0?'left':'right']='50%';bar.append(i)}
+    li.append(bar);return li}));
+  $('pag').replaceChildren(...(p.length?p.map(x=>{
+    const li=el('li'),d=el('div','',x.de+' a '+x.para);d.append(el('strong','',pesos(x.v)));
+    li.append(d,doble('Ya pagó','¿Confirmar?',()=>guardar({tipo:'pago',nombre:x.de,para:x.para,monto:x.v,motivo:'Pago de deuda'})));return li}):[el('li','vacio',total?'Nadie debe nada.':'Registra el primer gasto y aquí sale quién le debe a quién.')]));
+  $('his').replaceChildren(...(L.length?L.map(r=>{
+    const li=el('li'),d=el('span','',r.tipo==='pago'?r.nombre+' le pagó a '+r.para:String(r.motivo||'Sin motivo'));
+    d.append(el('small','',(r.tipo==='pago'?'':'Pagó '+r.nombre+', ')+cuando(r.ts)));
+    li.append(d,el('b','',pesos(r.monto)),doble('Borrar','¿Seguro?',()=>store.del(r.id)));return li}):[el('li','vacio','Cada gasto queda aquí con su fecha y hora.')]));
+  $('copia').hidden=!L.length;
+}
+const guardar=r=>store.add({...r,id:'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),ts:Date.now()});
+function llego(l){L=limpiar(l);if(!listo){listo=true;$('ok').disabled=false;say('Se divide entre los ocho por partes iguales.')}pintar()}
+
+$('nombre').append(...G.map(n=>new Option(n,n)));
+try{const n=localStorage.getItem('quien');if(G.includes(n))$('nombre').value=n}catch(e){}
+$('monto').oninput=e=>{const n=e.target.value.replace(/\D/g,'').replace(/^0+/,'').slice(0,11);e.target.value=n?pesos(+n):''};
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  const monto=+$('monto').value.replace(/\D/g,''),nombre=$('nombre').value,motivo=$('motivo').value.trim();
+  if(!monto||!nombre||!motivo)return say('Faltan datos: monto, nombre y motivo.');
+  $('ok').disabled=true;say('Guardando');
+  try{
+    await guardar({tipo:'gasto',monto,nombre,motivo});
+    try{localStorage.setItem('quien',nombre)}catch(x){}
+    $('monto').value=$('motivo').value='';say('Listo. Ahora mándalo al grupo para que todos lo vean.');
+  }catch(x){say('No se guardó. Revisa la conexión o si tienes permiso para editar.')}
+  $('ok').disabled=false;
+};
+$('copia').onclick=async()=>{
+  const{s,total,p}=calcular(L);
+  const t=['*Cuentas de los ocho*','Total: '+pesos(total)+' ('+pesos(total/8)+' por persona)','',...(p.length?p.map(x=>x.de+' le paga a '+x.para+': '+pesos(x.v)):['Nadie debe nada.'])].join('\n');
+  try{await navigator.clipboard.writeText(t);$('copia').textContent='Copiado'}catch(e){$('copia').textContent='No se pudo copiar'}
+  setTimeout(()=>$('copia').textContent='Copiar resumen para WhatsApp',2500);
+};
+pintar();
+
+// Sin servidor: las cuentas viajan comprimidas en el enlace y se fusionan con las de este celular
+{
+  const K='cuentas8';let R={},D=[],url='';
+  const b64=u=>btoa(Array.from(u,c=>String.fromCharCode(c)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const un64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+  const pasar=async(u,T)=>new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new T('deflate-raw'))).arrayBuffer());
+  const datos=()=>[Object.entries(R).map(([i,r])=>[i,r.tipo==='pago'?1:0,G.indexOf(r.nombre),r.monto,r.ts,r.tipo==='pago'?G.indexOf(r.para):r.motivo]),D];
+  const unir=x=>{
+    if(!Array.isArray(x)||!Array.isArray(x[0])||!Array.isArray(x[1]))return;
+    D=[...new Set([...D,...x[1].map(String)])];
+    for(const a of x[0]){
+      if(!Array.isArray(a))continue;const[i,t,n,m,ts,z]=a;
+      if(!/^[a-z0-9]{4,20}$/.test(i)||R[i])continue;
+      const r={tipo:t?'pago':'gasto',nombre:G[n],monto:m,ts,para:t?G[z]:'',motivo:t?'':String(z).slice(0,80)};
+      if(limpiar([r]).length)R[i]=r;
+    }
+    for(const i of D)delete R[i];
+  };
+  const leer=async()=>{
+    const s=location.hash.slice(1);if(!s)return;
+    try{unir(JSON.parse(new TextDecoder().decode(await pasar(un64(s),DecompressionStream))))}
+    catch(e){return 'El enlace llegó incompleto. Pide que lo manden otra vez.'}
+  };
+  const salvar=async()=>{
+    const j=JSON.stringify(datos());
+    try{localStorage.setItem(K,j)}catch(e){}
+    if(L.length||D.length||Object.keys(R).length){
+      const c=b64(await pasar(new TextEncoder().encode(j),CompressionStream));
+      history.replaceState(null,'','#'+c);url=location.href;
+    }
+    $('env').hidden=!Object.keys(R).length;
+    llego(Object.entries(R).map(([id,r])=>({...r,id})));
+  };
+  const previo=()=>{try{unir(JSON.parse(localStorage.getItem(K)||'null'))}catch(e){}};
+  store={
+    add:async({id,...r})=>{previo();R[Math.random().toString(36).slice(2,8).padEnd(6,'0')]=r;await salvar()},
+    del:async i=>{previo();D.push(i);delete R[i];await salvar();say('Borrado. Mándalo al grupo para que se borre en todos.')}
+  };
+  $('env').onclick=async()=>{
+    const u=L[0],t='Cuentas de los ocho.'+(u?' Lo último: '+(u.tipo==='pago'?u.nombre+' le pagó '+pesos(u.monto)+' a '+u.para:u.nombre+' pagó '+pesos(u.monto)+' por '+u.motivo)+'.':'')+' Abran este enlace para verlo y anotar:';
+    if(navigator.share)try{await navigator.share({text:t+'\n'+url});return}catch(e){if(e.name==='AbortError')return}
+    location.href='https://wa.me/?text='+encodeURIComponent(t+'\n'+url);
+  };
+  const abrir=async()=>{previo();const mal=await leer();await salvar();if(mal)say(mal)};
+  addEventListener('hashchange',abrir);
+  abrir().catch(()=>say('Este navegador es muy viejo. Abre el enlace en Chrome o Safari actualizado.'));
+}
+}
+</script>
+</body></html>
